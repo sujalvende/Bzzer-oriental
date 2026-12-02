@@ -785,6 +785,8 @@ async function hash(s: string) {
 
 export const localAdminExists = () => Boolean(localStorage.getItem('buzzer:admin'))
 
+const HOST_EMAIL = 'sujalvende@gmail.com'
+
 export function useAdminAuth() {
   const [session, setSession] = useState<Session | null>(null)
   const [ready, setReady] = useState(!isSupabaseConfigured)
@@ -814,28 +816,16 @@ export function useAdminAuth() {
   const signIn = useCallback(
     async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
       if (!supabase) return { ok: false, error: 'Supabase not configured' }
+      const cleanEmail = email.trim().toLowerCase()
+      if (cleanEmail !== HOST_EMAIL) {
+        return { ok: false, error: 'Invalid login credentials' }
+      }
       const { error } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
+        email: cleanEmail,
         password,
       })
       if (error) return { ok: false, error: error.message }
       return { ok: true }
-    },
-    [],
-  )
-
-  const signUp = useCallback(
-    async (
-      email: string,
-      password: string,
-    ): Promise<{ ok: boolean; needsVerification?: boolean; error?: string }> => {
-      if (!supabase) return { ok: false, error: 'Supabase not configured' }
-      const { data, error } = await supabase.auth.signUp({
-        email: email.trim(),
-        password,
-      })
-      if (error) return { ok: false, error: error.message }
-      return { ok: true, needsVerification: !data.session }
     },
     [],
   )
@@ -858,14 +848,15 @@ export function useAdminAuth() {
     setLocalAuthed(false)
   }, [])
 
+  const isAuthorizedUser = session?.user?.email?.toLowerCase() === HOST_EMAIL
+
   return {
     ready,
     usingSupabase: isSupabaseConfigured,
-    isAdmin: isSupabaseConfigured ? Boolean(session?.user) : localAuthed,
-    userId: session?.user?.id ?? null,
-    userEmail: session?.user?.email ?? null,
+    isAdmin: isSupabaseConfigured ? isAuthorizedUser : localAuthed,
+    userId: isAuthorizedUser ? (session?.user?.id ?? null) : null,
+    userEmail: isAuthorizedUser ? (session?.user?.email ?? null) : null,
     signIn,
-    signUp,
     localAuth,
     signOut,
   }

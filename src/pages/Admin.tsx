@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Btn, Label, Logo, inputCls } from '../components/ui'
 import { go } from '../lib/router'
-import { createRoom, deleteRoom, localAdminExists, useAdminAuth, useRooms } from '../lib/store'
+import { createRoom, deleteRoom, useAdminAuth, useRooms } from '../lib/store'
 import type { Mode } from '../lib/store'
 
 function Login({ auth }: { auth: ReturnType<typeof useAdminAuth> }) {
@@ -9,45 +9,6 @@ function Login({ auth }: { auth: ReturnType<typeof useAdminAuth> }) {
   const [pw, setPw] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
-
-  if (!auth.usingSupabase) {
-    const setup = !localAdminExists()
-    return (
-      <main className="mx-auto flex min-h-dvh max-w-md flex-col px-6 py-8">
-        <button className="self-start" onClick={() => go('/')}><Logo /></button>
-        <form
-          className="flex flex-1 flex-col justify-center gap-4"
-          onSubmit={async (e) => {
-            e.preventDefault()
-            if (setup && pw.length < 4) return setErr('Use at least 4 characters')
-            setBusy(true)
-            const ok = await auth.localAuth(pw, setup)
-            setBusy(false)
-            if (!ok) setErr('Wrong password')
-          }}
-        >
-          <Label>admin · local mode</Label>
-          <h1 className="font-mono text-2xl font-bold">{setup ? 'Set an admin password' : 'Admin login'}</h1>
-          <input
-            type="password"
-            autoFocus
-            value={pw}
-            onChange={(e) => { setPw(e.target.value); setErr('') }}
-            className={inputCls}
-            placeholder="Password"
-          />
-          {err && <p className="text-sm text-red-400">{err}</p>}
-          <Btn variant="primary" type="submit" disabled={busy} className="py-3.5 text-base">
-            {setup ? 'Save and continue' : 'Log in'}
-          </Btn>
-          <p className="text-xs text-zinc-500">
-            Running with localStorage fallback. Add <code className="text-zinc-300">VITE_SUPABASE_URL</code> and{' '}
-            <code className="text-zinc-300">VITE_SUPABASE_ANON_KEY</code> in <code className="text-zinc-300">.env</code> to connect Supabase.
-          </p>
-        </form>
-      </main>
-    )
-  }
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col px-6 py-8">

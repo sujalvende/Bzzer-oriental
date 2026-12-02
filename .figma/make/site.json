@@ -1,0 +1,10 @@
+{
+  "description": "Run live classroom buzzer competitions with instant first-press wins, real-time leaderboards, and admin monitoring of participant activity.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

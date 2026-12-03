@@ -330,14 +330,14 @@ export default function AdminRoom({ code }: { code: string }) {
             const n = vcount(p.id)
             return (
               <li key={p.id} className={`slide-in py-3 ${p.flagged ? 'bg-amber-400/5' : ''} ${p.removed ? 'opacity-50' : ''}`}>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <button className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => setOpen(open === p.id ? null : p.id)}>
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                  <button className="flex min-w-0 basis-full items-center gap-3 text-left sm:basis-auto sm:flex-1" onClick={() => setOpen(open === p.id ? null : p.id)}>
                     <Dot s={st.key} />
-                    <span className="truncate font-medium">{p.name}</span>
-                    <span className="text-xs text-zinc-500">{st.label}{n > 0 && ` · ${n} flag${n > 1 ? 's' : ''}`}</span>
+                    <span className="min-w-0 truncate font-medium">{p.name}</span>
+                    <span className="shrink-0 text-xs text-zinc-500">{st.label}{n > 0 && ` · ${n} flag${n > 1 ? 's' : ''}`}</span>
                   </button>
                   <div className="flex items-center gap-1">
-                    <Btn className="!px-3 !py-1.5" disabled={p.removed} onClick={() => void handleScore(p.id, -1)}>-1</Btn>
+                    <Btn className="!px-3 !py-1.5" disabled={p.removed} onClick={() => void handleScore(p.id, -5)}>-5</Btn>
                     <span
                       key={scoreFlash?.pid === p.id ? `score-${p.id}-${scoreFlash.seq}` : p.id}
                       className={`w-10 rounded py-0.5 text-center font-mono font-bold ${
@@ -346,7 +346,7 @@ export default function AdminRoom({ code }: { code: string }) {
                     >
                       {p.score}
                     </span>
-                    <Btn className="!px-3 !py-1.5" disabled={p.removed} onClick={() => void handleScore(p.id, 1)}>+1</Btn>
+                    <Btn className="!px-3 !py-1.5" disabled={p.removed} onClick={() => void handleScore(p.id, 10)}>+10</Btn>
                     {scoreFlash?.pid === p.id && (
                       <span className={`twinkle-badge ml-1 font-mono text-xs font-bold ${scoreFlash.delta > 0 ? 'text-emerald-300' : 'text-red-300'}`}>
                         ✨{scoreFlash.delta > 0 ? `+${scoreFlash.delta}` : scoreFlash.delta}

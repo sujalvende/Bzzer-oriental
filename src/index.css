@@ -31,3 +31,18 @@
   to { opacity: 1; transform: none; }
 }
 .slide-in { animation: slide-in 0.2s ease-out; }
+
+@keyframes twinkle-flash {
+  0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.75), inset 0 0 18px rgba(52, 211, 153, 0.25); transform: scale(1); }
+  35% { box-shadow: 0 0 0 8px rgba(250, 204, 21, 0.35), inset 0 0 24px rgba(250, 204, 21, 0.22); transform: scale(1.012); }
+  100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); transform: scale(1); }
+}
+.twinkle-flash { animation: twinkle-flash 0.9s ease-out; }
+
+@keyframes twinkle-badge {
+  0% { opacity: 0; transform: scale(0.75) translateY(2px); }
+  35% { opacity: 1; transform: scale(1.1); }
+  65% { transform: scale(0.96); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.twinkle-badge { animation: twinkle-badge 0.45s ease-out; }

@@ -677,6 +677,28 @@ export const admin = {
       resetBuzz(r)
       logLocal(r, 'round', `Question ${r.question}`)
     }),
+  prevQuestion: async (c: string, currentQuestion: number) => {
+    const upper = c.toUpperCase()
+    const prevQ = Math.max(1, currentQuestion - 1)
+    if (supabase) {
+      const { error } = await supabase
+        .from('rooms')
+        .update({ question: prevQ, buzzer: 'locked', winner_id: null, winner_at: null })
+        .eq('code', upper)
+      if (error) throw new Error(error.message)
+      await supabase.from('room_events').insert({
+        room_code: upper,
+        kind: 'round',
+        detail: `Question ${prevQ}`,
+      })
+      return
+    }
+    mutateLocal(upper, (r) => {
+      r.question = Math.max(1, r.question - 1)
+      resetBuzz(r)
+      logLocal(r, 'round', `Question ${r.question}`)
+    })
+  },
   enableBuzzer: (c: string) =>
     runAdminAction(c, 'enable_buzzer', {}, (r) => {
       if (r.roundActive && r.buzzer === 'locked') {

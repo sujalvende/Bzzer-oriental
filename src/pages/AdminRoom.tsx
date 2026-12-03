@@ -250,9 +250,8 @@ export default function AdminRoom({ code }: { code: string }) {
         {room.buzzer === 'won' && winner && (
           <div
             key={scoreFlash?.pid === winner.id ? `win-${scoreFlash.seq}` : 'win'}
-            className={`slide-in mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-400/40 bg-emerald-400/10 p-3 ${
-              scoreFlash?.pid === winner.id ? 'twinkle-flash' : ''
-            }`}
+            className={`slide-in mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-400/40 bg-emerald-400/10 p-3 ${scoreFlash?.pid === winner.id ? 'twinkle-flash' : ''
+              }`}
           >
             <div>
               <Label>First to buzz</Label>
@@ -340,9 +339,8 @@ export default function AdminRoom({ code }: { code: string }) {
                     <Btn className="!px-3 !py-1.5" disabled={p.removed} onClick={() => void handleScore(p.id, -5)}>-5</Btn>
                     <span
                       key={scoreFlash?.pid === p.id ? `score-${p.id}-${scoreFlash.seq}` : p.id}
-                      className={`w-10 rounded py-0.5 text-center font-mono font-bold ${
-                        scoreFlash?.pid === p.id ? 'twinkle-flash bg-emerald-400/20 text-emerald-200' : ''
-                      }`}
+                      className={`w-10 rounded py-0.5 text-center font-mono font-bold ${scoreFlash?.pid === p.id ? 'twinkle-flash bg-emerald-400/20 text-emerald-200' : ''
+                        }`}
                     >
                       {p.score}
                     </span>

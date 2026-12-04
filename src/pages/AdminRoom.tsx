@@ -208,6 +208,22 @@ export default function AdminRoom({ code }: { code: string }) {
     })
   }
 
+  const deductPenaltyPoints = async (pid: string, name: string, logDetail: string, nextWrong?: number) => {
+    try {
+      await admin.score(code, pid, -5)
+      triggerScoreFlash(pid, -5)
+      await admin.logEvent(code, 'system', logDetail, pid, name)
+      if (nextWrong !== undefined && nextWrong >= 3) {
+        await admin.disqualify(code, pid, true)
+        const dqNotice = `${name} reached 3 wrong answers and is disqualified!`
+        pushNotice('dq', dqNotice)
+        await admin.logEvent(code, 'dq', 'Disqualified automatically (3 wrong answers)', pid, name)
+      }
+    } catch (ex) {
+      setActionErr(ex instanceof Error ? ex.message : 'Failed to deduct points')
+    }
+  }
+
   const handleAnswerSubmission = async (payload: SubmitAnswerPayload) => {
     const cur = quizRef.current
     const currentRoom = roomRef.current
@@ -257,25 +273,12 @@ export default function AdminRoom({ code }: { code: string }) {
     const wrongNotice = `${activeEntry.name} (${rankLabel(activeEntry.rank)}) chose Option ${payload.option} — WRONG (-5 pts, ${nextWrong}/3 wrong).`
     pushNotice('wrong', wrongNotice)
 
-    try {
-      await admin.score(code, activeEntry.pid, -5)
-      triggerScoreFlash(activeEntry.pid, -5)
-      await admin.logEvent(
-        code,
-        'system',
-        `Wrong answer (Option ${payload.option}): -5 points (${nextWrong}/3 wrong)`,
-        activeEntry.pid,
-        activeEntry.name,
-      )
-      if (nextWrong >= 3) {
-        await admin.disqualify(code, activeEntry.pid, true)
-        const dqNotice = `${activeEntry.name} reached 3 wrong answers and is disqualified!`
-        pushNotice('dq', dqNotice)
-        await admin.logEvent(code, 'dq', 'Disqualified automatically (3 wrong answers)', activeEntry.pid, activeEntry.name)
-      }
-    } catch (ex) {
-      setActionErr(ex instanceof Error ? ex.message : 'Failed to deduct points')
-    }
+    await deductPenaltyPoints(
+      activeEntry.pid,
+      activeEntry.name,
+      `Wrong answer (Option ${payload.option}): -5 points (${nextWrong}/3 wrong)`,
+      nextWrong,
+    )
 
     advanceTurnOrResolve(cur, nextTaps, wrongNotice)
   }
@@ -322,7 +325,7 @@ export default function AdminRoom({ code }: { code: string }) {
     void finishBuzzCollection()
   }, [auth.isAdmin, auth.ready, buzzRemainingMs, quizState.phase])
 
-  // 2b) Option selection timer expired -> 0 pts & pass chance to next fastest
+  // 2b) Option selection timer expired -> -5 pts & pass chance to next fastest
   useEffect(() => {
     if (!auth.ready || !auth.isAdmin) return
     if (quizState.phase !== 'answering' || answerRemainingMs > 0) return
@@ -337,11 +340,11 @@ export default function AdminRoom({ code }: { code: string }) {
 
     if (soundOn) playTimeUpSound()
     const nextTaps = cur.taps.map((e, idx) =>
-      idx === cur.activeIndex ? { ...e, status: 'timeout' as const, pointsDelta: 0 } : e,
+      idx === cur.activeIndex ? { ...e, status: 'timeout' as const, pointsDelta: -5 } : e,
     )
-    const timeoutNotice = `${activeEntry.name} (${rankLabel(activeEntry.rank)}) ran out of time (0 pts).`
+    const timeoutNotice = `${activeEntry.name} (${rankLabel(activeEntry.rank)}) ran out of time (-5 pts).`
     pushNotice('wrong', timeoutNotice)
-    void admin.logEvent(code, 'system', 'Option selection timed out (0 pts)', activeEntry.pid, activeEntry.name)
+    void deductPenaltyPoints(activeEntry.pid, activeEntry.name, 'Option selection timed out: -5 points')
     advanceTurnOrResolve(cur, nextTaps, timeoutNotice)
   }, [answerRemainingMs, auth.isAdmin, auth.ready, code, quizState.activeIndex, quizState.phase, soundOn])
 
@@ -883,6 +886,13 @@ export default function AdminRoom({ code }: { code: string }) {
 
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <Btn
+                variant="blue"
+                disabled={!canEnable}
+                onClick={() => void handleEnableBuzzer()}
+              >
+                {quizState.phase === 'reading' ? `Unlocking (${readLeftSec}s)` : 'Enable Buzzer'}
+              </Btn>
+              <Btn
                 disabled={!live || (room.buzzer === 'locked' && !room.winnerId && quizState.phase === 'idle')}
                 onClick={() => void handleResetBuzzer()}
               >
@@ -1081,7 +1091,7 @@ function TapOrderPanel({
                 At {fmtTimeMs(entry.tappedAt)} ·{' '}
                 {entry.status === 'answering' && <span className="text-sky-300">Selecting answer...</span>}
                 {entry.status === 'waiting' && <span className="text-zinc-400">In queue</span>}
-                {entry.status === 'timeout' && <span className="text-amber-300">Timed out (0 pts)</span>}
+                {entry.status === 'timeout' && <span className="text-red-300">Timed out (-5)</span>}
                 {entry.status === 'correct' && (
                   <span className="font-bold text-emerald-300">Option {entry.selectedOption} ✓ (+10)</span>
                 )}

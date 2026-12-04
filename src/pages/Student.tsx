@@ -207,8 +207,8 @@ export default function Student({ code }: { code: string }) {
           ? `${rankLabel(myTap.rank)} fastest — waiting for ${activeResponder?.name ?? 'current player'}`
           : `You took ${timeStr} (${rankLabel(myTap.rank)} fastest)`
     } else if (myTap.status === 'timeout') {
-      label = `${pos} · 0`
-      sub = 'Time ran out (0 pts)'
+      label = `${pos} · -5`
+      sub = 'Time ran out (-5 pts)'
     } else if (myTap.status === 'correct') {
       label = `${pos} · +10`
       sub = `Option ${myTap.selectedOption} is correct! (+10 pts)`
@@ -328,7 +328,7 @@ export default function Student({ code }: { code: string }) {
                   ? 'Tap recorded'
                   : 'Waiting in queue'
                 : myTap.status === 'timeout'
-                  ? 'Timed out (0)'
+                  ? 'Timed out (-5)'
                   : myTap.status === 'correct'
                     ? 'Correct (+10)'
                     : 'Wrong (-5)'}

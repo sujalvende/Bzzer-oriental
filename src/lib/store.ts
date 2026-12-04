@@ -3,8 +3,9 @@
  * VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY are configured, with an automatic
  * localStorage fallback for local single-browser demos.
  */
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import type { Session } from '@supabase/supabase-js'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { RealtimeChannel, Session } from '@supabase/supabase-js'
+import type { QuizChannelMessage } from './quizState'
 import { isSupabaseConfigured, sendKeepaliveRpc, supabase } from './supabase'
 
 export type Mode = 'individual' | 'team'
@@ -285,12 +286,33 @@ export function useRooms(ownerId: string | null) {
   return { rooms, loading, error }
 }
 
-export function useRoom(code?: string) {
+export function useRoom(
+  code?: string,
+  onQuizMessage?: (msg: QuizChannelMessage) => void,
+) {
   const upper = (code ?? '').trim().toUpperCase()
   const localDb = useLocalDB()
   const [room, setRoom] = useState<Room | undefined>(undefined)
   const [loading, setLoading] = useState(isSupabaseConfigured && Boolean(upper))
   const [error, setError] = useState<string | null>(null)
+  const channelRef = useRef<RealtimeChannel | null>(null)
+  const subscribedRef = useRef(false)
+  const localBcRef = useRef<BroadcastChannel | null>(null)
+  const onQuizMsgRef = useRef(onQuizMessage)
+  onQuizMsgRef.current = onQuizMessage
+
+  useEffect(() => {
+    if (isSupabaseConfigured || !upper || typeof BroadcastChannel === 'undefined') return
+    const bc = new BroadcastChannel(`buzz_quiz:${upper}`)
+    bc.onmessage = (ev) => {
+      if (ev.data) onQuizMsgRef.current?.(ev.data as QuizChannelMessage)
+    }
+    localBcRef.current = bc
+    return () => {
+      localBcRef.current = null
+      bc.close()
+    }
+  }, [upper])
 
   useEffect(() => {
     const client = supabase
@@ -301,6 +323,7 @@ export function useRoom(code?: string) {
     }
 
     let alive = true
+    subscribedRef.current = false
     setLoading(true)
 
     const loadSnapshot = async () => {
@@ -394,25 +417,49 @@ export function useRoom(code?: string) {
           })
         },
       )
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') void loadSnapshot()
+      .on('broadcast', { event: 'quiz_msg' }, ({ payload }) => {
+        if (!alive || !payload) return
+        onQuizMsgRef.current?.(payload as QuizChannelMessage)
       })
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          subscribedRef.current = true
+          void loadSnapshot()
+          onQuizMsgRef.current?.({ type: 'quiz_req' })
+        } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
+          subscribedRef.current = false
+        }
+      })
+
+    channelRef.current = channel
 
     return () => {
       alive = false
+      subscribedRef.current = false
+      channelRef.current = null
       void client.removeChannel(channel)
     }
   }, [upper])
+
+  const sendQuizMessage = useCallback((msg: QuizChannelMessage) => {
+    if (!isSupabaseConfigured) {
+      localBcRef.current?.postMessage(msg)
+      return
+    }
+    if (!channelRef.current || !subscribedRef.current) return
+    void channelRef.current.send({ type: 'broadcast', event: 'quiz_msg', payload: msg })
+  }, [])
 
   if (!isSupabaseConfigured) {
     return {
       room: upper ? (localDb.rooms[upper] as Room | undefined) : undefined,
       loading: false,
       error: null,
+      sendQuizMessage,
     }
   }
 
-  return { room, loading, error }
+  return { room, loading, error, sendQuizMessage }
 }
 
 /* ---------- rooms ---------- */
@@ -761,6 +808,23 @@ export const admin = {
         p.flagged = false
       }
     }),
+  logEvent: async (c: string, kind: EventKind, detail: string, pid?: string, name?: string) => {
+    const upper = c.toUpperCase()
+    if (supabase) {
+      await supabase.from('room_events').insert({
+        room_code: upper,
+        kind,
+        detail,
+        pid: pid ?? null,
+        name: name ?? null,
+      })
+      return
+    }
+    mutateLocal(upper, (r) => {
+      const p = pid ? r.participants[pid] : undefined
+      logLocal(r, kind, detail, p ?? (name ? ({ id: pid ?? '', name } as Participant) : undefined))
+    })
+  },
 }
 
 /* ---------- derived ---------- */

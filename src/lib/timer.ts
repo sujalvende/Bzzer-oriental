@@ -2,29 +2,30 @@ import { useEffect, useState } from 'react'
 import { getRoundTiming } from './questions'
 import type { Room } from './store'
 
-function useCountdownMs(active: boolean, durationSeconds: number, resetKey: string): number {
-  const totalMs = durationSeconds * 1000
-  const [remainingMs, setRemainingMs] = useState(totalMs)
+export function useCountdownMs(active: boolean, durationSeconds: number, resetKey: string): number {
+  const totalMs = Math.max(0, durationSeconds * 1000)
+  const fullKey = `${active ? 1 : 0}:${totalMs}:${resetKey}`
+  const [state, setState] = useState({ key: fullKey, ms: totalMs })
 
   useEffect(() => {
-    if (!active) {
-      setRemainingMs(totalMs)
+    if (!active || totalMs <= 0) {
+      setState({ key: fullKey, ms: totalMs })
       return
     }
 
     const startedAt = performance.now()
-    setRemainingMs(totalMs)
+    setState({ key: fullKey, ms: totalMs })
 
     const id = window.setInterval(() => {
       const left = Math.max(0, totalMs - (performance.now() - startedAt))
-      setRemainingMs(left)
+      setState({ key: fullKey, ms: left })
       if (left <= 0) window.clearInterval(id)
     }, 100)
 
     return () => window.clearInterval(id)
-  }, [active, totalMs, resetKey])
+  }, [active, fullKey, totalMs])
 
-  return remainingMs
+  return state.key === fullKey ? state.ms : totalMs
 }
 
 export function useRoundTimers(room: Room | undefined) {

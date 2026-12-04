@@ -1,26 +1,51 @@
 import { useEffect, useRef, useState } from 'react'
 import { Btn, Dot, Label, Logo, inputCls } from '../components/ui'
 import { useMonitor } from '../lib/monitor'
-import { getQuestionFor } from '../lib/questions'
+import { getQuestionFor, getRoundTiming } from '../lib/questions'
+import { fmtReaction, OPTION_SELECT_SECONDS, rankLabel } from '../lib/quizState'
+import type { OptionLabel } from '../lib/questions'
+import type { QuizChannelMessage, QuizSyncState } from '../lib/quizState'
 import { go } from '../lib/router'
 import { playBuzzerSound, unlockAudio } from '../lib/sound'
 import { VIOLATION_LABEL, buzz, heartbeat, joinRoom, leave, ranked, report, useRoom } from '../lib/store'
 import type { Signal } from '../lib/store'
-import { useRoundTimers } from '../lib/timer'
+import { useCountdownMs } from '../lib/timer'
 
 export default function Student({ code }: { code: string }) {
-  const { room, loading, error } = useRoom(code)
-  const timers = useRoundTimers(room)
+  const [quizState, setQuizState] = useState<QuizSyncState | null>(null)
+  const { room, loading, error, sendQuizMessage } = useRoom(code, (msg: QuizChannelMessage) => {
+    if (msg.type === 'quiz_state') setQuizState(msg.state)
+  })
   const [myId, setMyId] = useState(() => sessionStorage.getItem('me:' + code))
   const me = room && myId ? room.participants[myId] : undefined
   const [name, setName] = useState('')
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [warn, setWarn] = useState('')
-  const [flash, setFlash] = useState('')
+  const [tappedPending, setTappedPending] = useState(false)
+  const [submittedOption, setSubmittedOption] = useState<OptionLabel | null>(null)
   const [fs, setFs] = useState(!!document.fullscreenElement)
   const buzzingRef = useRef(false)
   const active = !!me && !me.removed
+
+  // Reset per-question tap/option state when round, question, or phase resets
+  useEffect(() => {
+    setTappedPending(false)
+    setSubmittedOption(null)
+  }, [room?.round, room?.question, quizState?.phase === 'idle'])
+
+  useEffect(() => {
+    if (quizState?.phase === 'reading' || quizState?.phase === 'resolved') {
+      setTappedPending(false)
+      if (quizState.phase === 'reading') setSubmittedOption(null)
+    }
+  }, [quizState?.phase])
+
+  // Request current quiz state when joining/reloading an active round
+  useEffect(() => {
+    if (!room || room.status !== 'live' || !room.roundActive) return
+    sendQuizMessage({ type: 'quiz_req' })
+  }, [room?.round, room?.question, room?.roundActive, room?.status, sendQuizMessage])
 
   useEffect(() => {
     if (!active || !myId) return
@@ -48,11 +73,11 @@ export default function Student({ code }: { code: string }) {
   useEffect(() => {
     if (!monitoring || !('wakeLock' in navigator)) return
     let lock: WakeLockSentinel | undefined
-    const get = () => navigator.wakeLock.request('screen').then((l) => { lock = l }).catch(() => { })
+    const get = () => navigator.wakeLock.request('screen').then((l) => { lock = l }).catch(() => {})
     get()
     const re = () => { if (!document.hidden) get() }
     document.addEventListener('visibilitychange', re)
-    return () => { document.removeEventListener('visibilitychange', re); lock?.release().catch(() => { }) }
+    return () => { document.removeEventListener('visibilitychange', re); lock?.release().catch(() => {}) }
   }, [monitoring])
 
   useEffect(() => {
@@ -60,6 +85,20 @@ export default function Student({ code }: { code: string }) {
     document.addEventListener('fullscreenchange', f)
     return () => document.removeEventListener('fullscreenchange', f)
   }, [])
+
+  const matchedQuiz =
+    quizState && room && quizState.round === room.round && quizState.question === room.question ? quizState : null
+  const phase = matchedQuiz?.phase ?? (room?.buzzer === 'open' ? 'buzzing' : 'idle')
+  const timing = getRoundTiming(room?.round ?? 1)
+  const countdownSec = phase === 'reading' ? 5 : phase === 'answering' ? OPTION_SELECT_SECONDS : timing.buzzSeconds
+  const countdownKey = `${room?.round ?? 0}:${room?.question ?? 0}:${phase}:${matchedQuiz?.activeIndex ?? 0}:${matchedQuiz?.phaseStartedAt ?? 0}`
+  const remainingMs = useCountdownMs(
+    Boolean(room?.status === 'live' && room.roundActive && (phase === 'reading' || phase === 'buzzing' || phase === 'answering')),
+    countdownSec,
+    countdownKey,
+  )
+  const leftSec = Math.ceil(remainingMs / 1000)
+  const timerExpired = (phase === 'reading' || phase === 'buzzing' || phase === 'answering') && remainingMs <= 0
 
   const header = <header className="flex items-center justify-between"><button onClick={() => go('/')}><Logo /></button><span className="font-mono text-sm text-zinc-500">{code}</span></header>
 
@@ -122,41 +161,124 @@ export default function Student({ code }: { code: string }) {
     </main>
   )
 
-  const winner = room.winnerId ? room.participants[room.winnerId] : undefined
-  const open = room.status === 'live' && room.roundActive && room.buzzer === 'open' && !timers.buzzExpired && !me.disqualified
-  const iWon = room.buzzer === 'won' && room.winnerId === me.id
-  const lost = room.buzzer === 'won' && !iWon
+  const taps = matchedQuiz?.taps ?? []
+  const myTap = taps.find((t) => t.pid === me.id)
+  const activeResponder = matchedQuiz ? taps[matchedQuiz.activeIndex] : undefined
+  const isMyTurn = phase === 'answering' && activeResponder?.pid === me.id && !me.disqualified && !timerExpired
+  const buzzerUnlockedInDb = room.buzzer === 'open' || room.buzzer === 'won'
+
+  const canBuzz =
+    room.status === 'live' &&
+    room.roundActive &&
+    !me.disqualified &&
+    buzzerUnlockedInDb &&
+    phase === 'buzzing' &&
+    !timerExpired &&
+    !myTap &&
+    !tappedPending
+
   let label = 'LOCKED'
   let sub = 'Waiting for the host to enable the buzzer'
   if (room.status === 'lobby') sub = 'Waiting for the host to start'
   else if (room.status === 'ended') sub = 'Competition ended'
   else if (!room.roundActive) sub = 'Waiting for the next round'
-  else if (room.buzzer === 'open' && timers.buzzExpired) sub = "Time's up"
-  if (me.disqualified) sub = 'You have been disqualified'
-  if (open) { label = 'BUZZ'; sub = `Tap within ${timers.buzzLeftSec}s` }
-  if (iWon) { label = 'YOU WON'; sub = timers.answerExpired ? "Time's up!" : `Answer within ${timers.answerLeftSec}s` }
-  if (lost) sub = timers.answerExpired ? `${winner?.name ?? 'Someone'}'s answer time ended` : `${winner?.name ?? 'Someone'} has ${timers.answerLeftSec}s to answer`
+  else if (phase === 'reading') {
+    label = `WAIT ${leftSec}s`
+    sub = `Read the question — buzzer opens in ${leftSec}s`
+  } else if (canBuzz) {
+    label = 'BUZZ'
+    sub = `Tap once as fast as you can (${leftSec}s)`
+  } else if (tappedPending && !myTap) {
+    label = 'TAPPED'
+    sub = 'Recording your tap time...'
+  } else if (myTap) {
+    const pos = rankLabel(myTap.rank).toUpperCase()
+    const timeStr = fmtReaction(myTap.reactionMs)
+    if (phase === 'buzzing') {
+      label = `${pos} · ${timeStr}`
+      sub = `You tapped in ${timeStr} — waiting for others (${leftSec}s)`
+    } else if (myTap.status === 'answering') {
+      label = leftSec > 0 ? `${pos} · ${leftSec}s` : `${pos} · 0s`
+      sub = `You were ${rankLabel(myTap.rank)} fastest (${timeStr}) — ${leftSec}s left to choose above`
+    } else if (myTap.status === 'waiting') {
+      label = `${pos} · ${timeStr}`
+      sub =
+        myTap.rank <= 3
+          ? `${rankLabel(myTap.rank)} fastest — waiting for ${activeResponder?.name ?? 'current player'}`
+          : `You took ${timeStr} (${rankLabel(myTap.rank)} fastest)`
+    } else if (myTap.status === 'timeout') {
+      label = `${pos} · 0`
+      sub = 'Time ran out (0 pts)'
+    } else if (myTap.status === 'correct') {
+      label = `${pos} · +10`
+      sub = `Option ${myTap.selectedOption} is correct! (+10 pts)`
+    } else if (myTap.status === 'wrong') {
+      label = `${pos} · -5`
+      sub = `Option ${myTap.selectedOption} was wrong (-5 pts)`
+    }
+  } else if (phase === 'buzzing' && timerExpired) {
+    sub = "Time's up"
+  } else if (phase === 'answering') {
+    label = 'ANSWERING'
+    sub = activeResponder
+      ? `${activeResponder.name} (${rankLabel(activeResponder.rank)} · ${fmtReaction(activeResponder.reactionMs)}) is choosing an answer`
+      : 'Answering in progress'
+  } else if (phase === 'resolved') {
+    label = 'DONE'
+    sub = matchedQuiz?.lastNotice ?? 'Question complete'
+  }
+
+  if (me.disqualified) {
+    label = 'DQ'
+    sub = 'You have been disqualified'
+  }
 
   const press = async () => {
-    if (buzzingRef.current) return
+    if (!canBuzz || buzzingRef.current) return
     buzzingRef.current = true
+    setTappedPending(true)
     playBuzzerSound()
     if (navigator.vibrate) navigator.vibrate(40)
     try {
       const r = await buzz(code, me.id)
-      if (r === 'late') {
-        setFlash('Too late')
-        setTimeout(() => setFlash(''), 1500)
+      if (r === 'locked' || r === 'blocked') {
+        setTappedPending(false)
       }
     } finally {
       buzzingRef.current = false
     }
   }
-  const btn = iWon ? 'bg-emerald-400 text-zinc-950' : open ? 'bg-emerald-400 text-zinc-950 buzzer-ready active:scale-95'
-    : lost ? 'bg-red-500/15 text-red-300 border-2 border-red-500/40' : 'bg-panel text-zinc-600 border-2 border-line'
+
+  const handleSelectOption = (option: OptionLabel) => {
+    if (!isMyTurn || submittedOption || !room) return
+    setSubmittedOption(option)
+    sendQuizMessage({
+      type: 'submit_answer',
+      payload: {
+        pid: me.id,
+        round: room.round,
+        question: room.question,
+        option,
+      },
+    })
+  }
+
+  const btn =
+    myTap?.status === 'correct'
+      ? 'bg-emerald-400 text-zinc-950'
+      : myTap?.status === 'answering'
+        ? 'bg-sky-400 text-zinc-950 buzzer-ready'
+        : myTap?.status === 'wrong'
+          ? 'bg-red-500/15 text-red-300 border-2 border-red-500/40'
+          : myTap
+            ? 'bg-amber-400/15 text-amber-200 border-2 border-amber-400/50'
+            : canBuzz
+              ? 'bg-emerald-400 text-zinc-950 buzzer-ready active:scale-95'
+              : 'bg-panel text-zinc-500 border-2 border-line'
+
   const status = room.status === 'live' ? (room.roundActive ? `Round ${room.round} · Question ${room.question}` : room.round ? `Round ${room.round} finished` : 'Competition live') : room.status === 'lobby' ? 'Not started' : 'Ended'
   const list = ranked(room)
-  const showQuestion = room.status === 'live' && room.roundActive && (room.buzzer === 'open' || room.buzzer === 'won')
+  const showQuestion = room.status === 'live' && room.roundActive && phase !== 'idle'
   const currentQuiz = showQuestion ? getQuestionFor(room.round, room.question) : { round: undefined, question: undefined }
 
   return (
@@ -166,51 +288,88 @@ export default function Student({ code }: { code: string }) {
         <div><Label>{room.mode === 'team' ? 'Team' : 'Player'}</Label><div className="text-xl font-semibold">{me.name}</div></div>
         <div className="text-right"><Label>Points</Label><div className="font-mono text-xl font-bold text-sky-400">{me.score}</div></div>
       </div>
+
       <div className="flex items-center justify-between gap-2 rounded-lg border border-line bg-panel px-4 py-2.5 font-mono text-sm">
         <span className="flex items-center gap-2">
           <span className={`size-2 rounded-full ${room.status === 'live' ? 'bg-emerald-400' : 'bg-zinc-500'}`} />
           {status}
         </span>
-        {room.status === 'live' && room.roundActive && room.buzzer === 'open' && (
-          <span className={`text-xs font-bold ${timers.buzzLeftSec <= 3 ? 'text-amber-300' : 'text-emerald-400'}`}>
-            {timers.buzzLeftSec}s
+        {room.status === 'live' && room.roundActive && phase === 'reading' && (
+          <span className="text-xs font-bold text-amber-300">Lock: {leftSec}s</span>
+        )}
+        {room.status === 'live' && room.roundActive && phase === 'buzzing' && (
+          <span className={`text-xs font-bold ${leftSec <= 3 ? 'text-amber-300' : 'text-emerald-400'}`}>
+            {leftSec}s
           </span>
         )}
-        {room.status === 'live' && room.roundActive && room.buzzer === 'won' && (
-          <span className={`text-xs font-bold ${timers.answerExpired ? 'text-red-400' : timers.answerLeftSec <= 2 ? 'text-amber-300' : 'text-sky-400'}`}>
-            {timers.answerExpired ? "Time's up!" : `${timers.answerLeftSec}s`}
+        {room.status === 'live' && room.roundActive && phase === 'answering' && (
+          <span className={`text-xs font-bold ${leftSec <= 3 ? 'text-amber-300' : 'text-sky-400'}`}>
+            {isMyTurn ? `Your turn (${leftSec}s)` : `${rankLabel(activeResponder?.rank ?? 1)} answering (${leftSec}s)`}
           </span>
         )}
       </div>
+
+      {me.disqualified && (
+        <div className="slide-in rounded-lg border border-red-500/50 bg-red-500/15 p-3 text-sm font-medium text-red-200">
+          You have been disqualified (3 wrong answers or removed from play by host).
+        </div>
+      )}
+
+      {myTap && (
+        <div className="slide-in flex items-center justify-between gap-2 rounded-lg border border-sky-400/40 bg-sky-400/10 px-4 py-2.5 font-mono text-xs">
+          <span className="font-bold text-sky-300">
+            {rankLabel(myTap.rank)} fastest · {fmtReaction(myTap.reactionMs)}
+          </span>
+          <span className="text-zinc-300">
+            {myTap.status === 'answering'
+              ? 'Select an answer'
+              : myTap.status === 'waiting'
+                ? phase === 'buzzing'
+                  ? 'Tap recorded'
+                  : 'Waiting in queue'
+                : myTap.status === 'timeout'
+                  ? 'Timed out (0)'
+                  : myTap.status === 'correct'
+                    ? 'Correct (+10)'
+                    : 'Wrong (-5)'}
+          </span>
+        </div>
+      )}
 
       {showQuestion && currentQuiz.question && (
         <section className="slide-in rounded-xl border border-emerald-400/35 bg-panel p-4">
           <div className="flex items-center justify-between gap-2">
             <Label>{currentQuiz.round ? `${currentQuiz.round.level} · Question ${room.question}` : `Question ${room.question}`}</Label>
-            {room.buzzer === 'open' && (
-              <span className={`font-mono text-xs font-bold ${timers.buzzLeftSec <= 3 ? 'text-amber-300' : 'text-emerald-400'}`}>
-                {timers.buzzLeftSec}s
+            {phase === 'reading' && <span className="font-mono text-xs font-bold text-amber-300">Read: {leftSec}s</span>}
+            {phase === 'buzzing' && (
+              <span className={`font-mono text-xs font-bold ${leftSec <= 3 ? 'text-amber-300' : 'text-emerald-400'}`}>
+                {leftSec}s
               </span>
             )}
-            {room.buzzer === 'won' && (
-              <span className={`font-mono text-xs font-bold ${timers.answerExpired ? 'text-red-400' : timers.answerLeftSec <= 2 ? 'text-amber-300' : 'text-sky-400'}`}>
-                {timers.answerExpired ? "Time's up!" : `Answer: ${timers.answerLeftSec}s`}
+            {phase === 'answering' && (
+              <span className={`font-mono text-xs font-bold ${leftSec <= 3 ? 'text-amber-300' : 'text-sky-400'}`}>
+                {activeResponder ? `${rankLabel(activeResponder.rank)}: ${activeResponder.name} · ${leftSec}s` : `Answering · ${leftSec}s`}
               </span>
             )}
           </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-            {room.buzzer === 'open' ? (
+
+          {(phase === 'reading' || phase === 'buzzing' || phase === 'answering') && (
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
               <div
-                className={`h-full transition-all duration-100 ${timers.buzzLeftSec <= 3 ? 'bg-amber-400' : 'bg-emerald-400'}`}
-                style={{ width: `${Math.round((timers.buzzRemainingMs / (timers.buzzSeconds * 1000)) * 100)}%` }}
+                className={`h-full transition-all duration-100 ${
+                  phase === 'reading'
+                    ? 'bg-amber-400'
+                    : leftSec <= 3
+                      ? 'bg-amber-400'
+                      : phase === 'answering'
+                        ? 'bg-sky-400'
+                        : 'bg-emerald-400'
+                }`}
+                style={{ width: `${Math.round((remainingMs / Math.max(1, countdownSec * 1000)) * 100)}%` }}
               />
-            ) : (
-              <div
-                className={`h-full transition-all duration-100 ${timers.answerExpired ? 'bg-red-500' : timers.answerLeftSec <= 2 ? 'bg-amber-400' : 'bg-sky-400'}`}
-                style={{ width: `${Math.round((timers.answerRemainingMs / (timers.answerSeconds * 1000)) * 100)}%` }}
-              />
-            )}
-          </div>
+            </div>
+          )}
+
           <p className="mt-2.5 text-base font-medium leading-snug text-zinc-100">{currentQuiz.question.question}</p>
           {currentQuiz.question.details?.map((line) => (
             <p key={line} className="mt-2 font-mono text-xs text-zinc-400">{line}</p>
@@ -220,14 +379,47 @@ export default function Student({ code }: { code: string }) {
               <code>{currentQuiz.question.code}</code>
             </pre>
           )}
-          <ul className="mt-3 grid gap-2">
-            {currentQuiz.question.options.map((opt) => (
-              <li key={opt.label} className="flex items-start gap-2.5 rounded-lg border border-line bg-black/25 px-3 py-2 text-sm text-zinc-200">
-                <span className="font-mono font-bold text-sky-400">{opt.label}.</span>
-                <span>{opt.text}</span>
-              </li>
-            ))}
-          </ul>
+
+          {isMyTurn && (
+            <p className="mt-3 font-mono text-xs font-semibold text-sky-300">
+              Your turn — tap your answer below ({leftSec}s):
+            </p>
+          )}
+
+          <div className="mt-2.5 grid gap-2">
+            {currentQuiz.question.options.map((opt) => {
+              const picked = myTap?.selectedOption === opt.label || submittedOption === opt.label
+              const optionStyle =
+                picked && myTap?.status === 'correct'
+                  ? 'border-emerald-400 bg-emerald-400/15 text-emerald-200'
+                  : picked && myTap?.status === 'wrong'
+                    ? 'border-red-500/60 bg-red-500/15 text-red-200'
+                    : isMyTurn
+                      ? 'border-sky-400/60 bg-sky-400/10 text-zinc-100 hover:border-emerald-400 hover:bg-emerald-400/10'
+                      : 'border-line bg-black/25 text-zinc-200'
+
+              return isMyTurn ? (
+                <button
+                  key={opt.label}
+                  type="button"
+                  disabled={Boolean(submittedOption)}
+                  onClick={() => handleSelectOption(opt.label)}
+                  className={`flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left text-sm transition-colors ${optionStyle}`}
+                >
+                  <span className="font-mono font-bold text-sky-400">{opt.label}.</span>
+                  <span>{opt.text}</span>
+                </button>
+              ) : (
+                <div
+                  key={opt.label}
+                  className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${optionStyle}`}
+                >
+                  <span className="font-mono font-bold text-sky-400">{opt.label}.</span>
+                  <span>{opt.text}</span>
+                </div>
+              )
+            })}
+          </div>
         </section>
       )}
 
@@ -239,18 +431,20 @@ export default function Student({ code }: { code: string }) {
       )}
 
       <div className="flex flex-1 flex-col items-center justify-center gap-4 py-2">
-        <button disabled={!open} onPointerDown={() => void press()}
-          className={`grid size-[min(66vw,260px)] select-none touch-manipulation place-items-center rounded-full font-mono text-4xl font-bold transition-all ${btn}`}>
+        <button disabled={!canBuzz} onPointerDown={() => void press()}
+          className={`grid size-[min(64vw,240px)] select-none touch-manipulation place-items-center rounded-full px-4 text-center font-mono text-2xl font-bold transition-all sm:text-3xl ${btn}`}>
           {label}
         </button>
-        <div className="h-12 text-center">
-          <p className={iWon ? 'font-semibold text-emerald-400' : 'text-zinc-400'}>{flash || sub}</p>
-          {lost && winner && <p className="font-mono text-lg font-bold text-red-300">{winner.name}</p>}
+        <div className="min-h-12 text-center">
+          <p className={myTap?.status === 'correct' ? 'font-semibold text-emerald-400' : 'text-zinc-400'}>{sub}</p>
+          {matchedQuiz?.lastNotice && phase === 'resolved' && (
+            <p className="mt-1 font-mono text-xs text-zinc-400">{matchedQuiz.lastNotice}</p>
+          )}
         </div>
       </div>
 
       {document.fullscreenEnabled && !fs && room.status !== 'ended' && (
-        <Btn onClick={() => document.documentElement.requestFullscreen().catch(() => { })}>Enter fullscreen (recommended)</Btn>
+        <Btn onClick={() => document.documentElement.requestFullscreen().catch(() => {})}>Enter fullscreen (recommended)</Btn>
       )}
 
       <section>

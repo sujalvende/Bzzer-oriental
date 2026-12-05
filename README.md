@@ -9,11 +9,11 @@ A real-time classroom quiz and buzzer web application built with **React**, **Vi
 ### Built-in 3-Round Question Bank (30 Questions)
 Each round contains 10 multiple-choice (`A`–`D`) computer science & programming questions:
 
-| Round | Title | Level | Buzz Window |
+| Round | Title | Focus | Buzz Window |
 | :--- | :--- | :--- | :--- |
-| **Round 1** | Round 1 – Basic to Intermediate | Level 1 | **12 seconds** |
-| **Round 2** | Round 2 – Intermediate to Advanced | Level 2 | **15 seconds** |
-| **Round 3** | Round 3 – Expert Challenge | Level 3 | **25 seconds** |
+| **Round 1** | Round 1 – Beginner Level | Basic Computer & Programming Knowledge | **12 seconds** |
+| **Round 2** | Round 2 – Intermediate Level | Programming Logic, Web Development & Database Concepts | **15 seconds** |
+| **Round 3** | Round 3 – Advanced Level | Programming Logic, Tricky Outputs & Computer Science Concepts | **25 seconds** |
 
 ### Automated Question Flow & Scoring
 1. **5-Second Reading Lock:** When the host clicks **Enable Buzzer**, the question appears immediately while the buzzer stays locked for **5 seconds** so every player can read first.
